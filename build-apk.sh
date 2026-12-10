@@ -28,6 +28,14 @@ step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31mエラー: %s\033[0m\n' "$*" >&2; exit 1; }
 mkdir -p "$TOOLS"
 
+# 同時に 2 つ動くと rustup / sdkmanager のダウンロードがぶつかるので、ロックで順番待ちにする
+# (Codespace 作成直後は postCreateCommand の --setup が裏で動いていることがある)
+exec 9>"$TOOLS/.lock"
+if ! flock -n 9; then
+  echo "別の build-apk.sh(初回セットアップ)が動いています。終わるまで待ちます…"
+  flock 9
+fi
+
 # ---- 1. 基本のコマンド ----
 need_apt=()
 for c in curl unzip git cc; do command -v "$c" >/dev/null || need_apt+=("$c"); done
@@ -95,6 +103,10 @@ abi_target() {
     *) die "未対応の ABI: $1" ;;
   esac
 }
+targets_ok() {
+  local inst; inst="$(rustup target list --installed)"
+  for t in "$@"; do grep -qx "$t" <<<"$inst" || return 1; done
+}
 JNI="$TOOLS/jniLibs"
 missing=0
 for a in $ABIS; do [ -f "$JNI/$a/libpocbc_core.so" ] || missing=1; done
@@ -102,7 +114,15 @@ if [ "$missing" = 1 ]; then
   step "Android 用ランタイムをビルド ($ABIS)"
   targets=(); ndk_args=()
   for a in $ABIS; do targets+=("$(abi_target "$a")"); ndk_args+=(-t "$a"); done
-  rustup target add "${targets[@]}"
+  cd "$TOOLS/pocbc"   # cargo が使うのと同じツールチェーンに入れる
+  echo "rustup: $(command -v rustup) / cargo: $(command -v cargo) / $(rustc --version)"
+  for i in 1 2 3; do
+    if rustup target add "${targets[@]}" && targets_ok "${targets[@]}"; then break; fi
+    [ "$i" = 3 ] && die "rustup target add に失敗しました"
+    echo "rustup のダウンロードに失敗。やり直します ($i/3)"
+    rm -f "${RUSTUP_HOME:-$HOME/.rustup}"/downloads/*.partial 2>/dev/null || true
+    sleep 3
+  done
   command -v cargo-ndk >/dev/null || cargo install cargo-ndk --locked
   (cd "$TOOLS/pocbc" && cargo ndk "${ndk_args[@]}" -o "$JNI" build --release --lib --locked)
 fi
