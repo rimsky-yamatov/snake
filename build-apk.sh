@@ -71,10 +71,19 @@ if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
   mv "$tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
   rm -rf "$tmp"
 fi
-if [ ! -d "$ANDROID_NDK_HOME" ] || [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
+ndk_ok() { [ -f "$ANDROID_NDK_HOME/source.properties" ] && find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name libunwind.a 2>/dev/null | grep -q .; }
+if [ -d "$ANDROID_NDK_HOME" ] && ! ndk_ok; then
+  step "NDK が壊れている(途中までしか入っていない)ので消して入れ直す"
+  rm -rf "$ANDROID_NDK_HOME"
+fi
+if ! ndk_ok || [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
   step "SDK Platform 34 / Build-Tools 34 / NDK $NDK_VER を入れる(数分かかります)"
+  avail_gb="$(df -Pk "$TOOLS" | awk 'NR==2 {print int($4/1024/1024)}')"
+  [ "$avail_gb" -ge 6 ] || die "ディスクの空きが ${avail_gb}GB しかありません(6GB 以上必要)。df -h で確認してください"
   yes | sdkmanager --licenses >/dev/null || true
-  sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;$NDK_VER" >/dev/null
+  sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;$NDK_VER"
+  ndk_ok || die "NDK のインストールに失敗しました(上の sdkmanager の出力を確認してください)"
+  rm -rf "$TOOLS/jniLibs"   # 壊れた NDK で作りかけたものは捨てる
 fi
 
 # ---- 5. Gradle ----
