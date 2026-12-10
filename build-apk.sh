@@ -124,6 +124,19 @@ if [ "$missing" = 1 ]; then
     sleep 3
   done
   command -v cargo-ndk >/dev/null || cargo install cargo-ndk --locked
+  # Rust の std は Android で -lunwind をリンクするが、NDK の libunwind.a は clang の
+  # リソースディレクトリ(lib/clang/<版>/lib/linux/<arch>/)にあって探索パスに入らないことがある。
+  # ABI ごとに場所を探して -L で渡す。
+  for a in $ABIS; do
+    case "$a" in
+      arm64-v8a) arch=aarch64 ;; armeabi-v7a) arch=arm ;; x86_64) arch=x86_64 ;; x86) arch=i386 ;;
+    esac
+    lib="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path "*/lib/linux/$arch/libunwind.a" 2>/dev/null | head -1)"
+    [ -n "$lib" ] || die "NDK に $arch 用の libunwind.a が見つかりません($ANDROID_NDK_HOME)"
+    var="CARGO_TARGET_$(abi_target "$a" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
+    export "$var=-L $(dirname "$lib")"
+    echo "$var=-L $(dirname "$lib")"
+  done
   (cd "$TOOLS/pocbc" && cargo ndk "${ndk_args[@]}" -o "$JNI" build --release --lib --locked)
 fi
 
