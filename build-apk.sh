@@ -78,6 +78,8 @@ if [ -d "$ANDROID_NDK_HOME" ] && ! ndk_ok; then
 fi
 sdk_ok() { [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] && [ -f "$ANDROID_HOME/platforms/android-34/source.properties" ] \
   && [ -x "$ANDROID_HOME/build-tools/34.0.0/aapt2" ] && [ -f "$ANDROID_HOME/build-tools/34.0.0/source.properties" ]; }
+# sdkmanager が同時に 2 つ動くと platforms/android-34-2 のような重複ができ、正しい場所に入らなくなる
+rm -rf "$ANDROID_HOME"/platforms/android-34-* "$ANDROID_HOME"/build-tools/34.0.0-* "$ANDROID_HOME"/platform-tools-* "$ANDROID_HOME"/ndk/*-[0-9]
 if ! sdk_ok; then
   rm -rf "$ANDROID_HOME/platforms/android-34" "$ANDROID_HOME/build-tools/34.0.0"   # 途中までのものは消す
 fi
