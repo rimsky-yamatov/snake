@@ -1,0 +1,13 @@
+' 自動プレイ: スタート → 上スワイプ → 右ボタン → 下ボタン … 壁に当たってゲームオーバー
+'   PREF の seed を固定すると再現できる
+'   pocbc run --fast --frames 400 --script input.script
+2 down 0 180 300
+3 up 0
+40 down 0 180 300
+41 move 0 180 270
+42 up 0
+70 down 0 280 570
+71 up 0
+110 down 0 180 630
+111 up 0
+140 key LEFT

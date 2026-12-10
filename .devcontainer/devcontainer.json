@@ -1,0 +1,10 @@
+{
+  "name": "PocketBasic Snake (APK build)",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/java:1": { "version": "17", "jdkDistro": "tem" },
+    "ghcr.io/devcontainers/features/rust:1": {}
+  },
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "postCreateCommand": "chmod +x build-apk.sh && ./build-apk.sh --setup"
+}

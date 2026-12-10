@@ -1,0 +1,366 @@
+OPTION STRICT
+
+' ============================================================
+'  SNAKE for PocketBasic
+'  操作:
+'    盤面をスワイプ        = 向きを変える(なぞり続けて連続で曲がれる)
+'    下の十字ボタン        = 向きを変える / 真ん中は一時停止
+'    キーボード            = 矢印キー or WASD、Space で一時停止
+'    タイトル・ゲームオーバー = 画面タップでスタート
+'  戻る操作: プレイ中は一時停止、それ以外はアプリ終了
+' ============================================================
+
+CONST #COLS = 18
+CONST #ROWS = 22
+CONST #CELL = 20
+CONST #BX = 0
+CONST #BY = 60
+CONST #PAD_Y = 506
+CONST #SWIPE = 22
+
+' 状態
+CONST #S_TITLE = 0
+CONST #S_PLAY = 1
+CONST #S_PAUSE = 2
+CONST #S_OVER = 3
+
+VAR STATE% = #S_TITLE
+VAR SX% = [], SY% = []               ' ヘビの体(0 番目が頭)
+DIM OCC%[#COLS * #ROWS]              ' 体があるマスは 1
+VAR DX% = 1, DY% = 0                 ' いま進んでいる向き
+VAR QX% = [], QY% = []               ' 予約された向き(最大 2 つ)
+VAR FX% = 0, FY% = 0                 ' エサ
+VAR SCORE% = 0, BEST% = 0, TICK% = 0, NEWBEST% = FALSE
+VAR TX0% = 0, TY0% = 0, SWIPING% = FALSE
+VAR FLASH% = 0
+
+' ---------- 文字を中央寄せで描く(1 文字 = 6px × 倍率) ----------
+DEF CTEXT(Y%, T$, C%, S%)
+  GPRINT (360 - LEN(T$) * 6 * S%) DIV 2, Y%, T$, C%, S%
+END
+
+' ---------- エサを空いているマスに置く ----------
+DEF PLACEFOOD
+  GLOBAL FX%, FY%, OCC%
+  VAR FREE% = [], I%
+  FOR I% = 0 TO #COLS * #ROWS - 1
+    IF OCC%[I%] == 0 THEN PUSH FREE%, I%
+  NEXT
+  IF LEN(FREE%) == 0 THEN FX% = -1 : FY% = -1 : RETURN
+  I% = FREE%[RND(LEN(FREE%))]
+  FX% = I% MOD #COLS
+  FY% = I% DIV #COLS
+END
+
+' ---------- 新しいゲーム ----------
+DEF RESETGAME
+  GLOBAL SX%, SY%, OCC%, DX%, DY%, QX%, QY%, SCORE%, TICK%, STATE%, NEWBEST%
+  VAR I%
+  FOR I% = 0 TO #COLS * #ROWS - 1
+    OCC%[I%] = 0
+  NEXT
+  SX% = [] : SY% = [] : QX% = [] : QY% = []
+  FOR I% = 0 TO 3                     ' 長さ 4、右向きで中央から
+    PUSH SX%, 8 - I%
+    PUSH SY%, #ROWS DIV 2
+    OCC%[(#ROWS DIV 2) * #COLS + 8 - I%] = 1
+  NEXT
+  DX% = 1 : DY% = 0
+  SCORE% = 0 : TICK% = 0 : NEWBEST% = FALSE
+  PLACEFOOD
+  STATE% = #S_PLAY
+  PRINT "START"
+END
+
+' ---------- 向きの予約(逆向き・同じ向きは無視) ----------
+DEF TURN(NX%, NY%)
+  GLOBAL QX%, QY%, DX%, DY%, STATE%
+  VAR LX%, LY%
+  IF STATE% != #S_PLAY THEN RETURN
+  IF LEN(QX%) >= 2 THEN RETURN
+  IF LEN(QX%) > 0 THEN
+    LX% = QX%[LEN(QX%) - 1] : LY% = QY%[LEN(QY%) - 1]
+  ELSE
+    LX% = DX% : LY% = DY%
+  ENDIF
+  IF NX% == LX% AND NY% == LY% THEN RETURN
+  IF NX% == -LX% AND NY% == -LY% THEN RETURN
+  PUSH QX%, NX%
+  PUSH QY%, NY%
+END
+
+' ---------- ゲームオーバー ----------
+DEF GAMEOVER
+  GLOBAL STATE%, SCORE%, BEST%, NEWBEST%, FLASH%
+  STATE% = #S_OVER
+  FLASH% = 12
+  IF SCORE% > BEST% THEN
+    BEST% = SCORE% : NEWBEST% = TRUE
+    PREF "best", BEST%
+  ENDIF
+  BEEP 2
+  PRINT "GAMEOVER", SCORE%
+END
+
+' ---------- 1 マス進める ----------
+DEF MOVESNAKE
+  GLOBAL SX%, SY%, OCC%, DX%, DY%, QX%, QY%, FX%, FY%, SCORE%
+  VAR HX%, HY%, EAT%, TX%, TY%
+  IF LEN(QX%) > 0 THEN DX% = SHIFT(QX%) : DY% = SHIFT(QY%)
+  HX% = SX%[0] + DX%
+  HY% = SY%[0] + DY%
+  IF HX% < 0 OR HX% >= #COLS OR HY% < 0 OR HY% >= #ROWS THEN GAMEOVER : RETURN
+  EAT% = (HX% == FX% AND HY% == FY%)
+  IF NOT EAT% THEN                    ' しっぽを先に動かす(しっぽの跡には入れる)
+    TX% = POP(SX%) : TY% = POP(SY%)
+    OCC%[TY% * #COLS + TX%] = 0
+  ENDIF
+  IF OCC%[HY% * #COLS + HX%] THEN GAMEOVER : RETURN
+  UNSHIFT SX%, HX%
+  UNSHIFT SY%, HY%
+  OCC%[HY% * #COLS + HX%] = 1
+  IF EAT% THEN
+    SCORE% += 10
+    BEEP 1
+    PLACEFOOD
+    IF FX% < 0 THEN GAMEOVER          ' 盤面が埋まった(クリア)
+  ENDIF
+END
+
+' 長くなるほど速く(1 マスにかかるフレーム数)
+DEF SPEED%()
+  GLOBAL SX%
+  RETURN MAX(3, 9 - (LEN(SX%) - 4) DIV 5)
+END
+
+' ---------- 入力 ----------
+DEF PADHIT(X%, Y%)
+  GLOBAL STATE%
+  ' 十字ボタン: 上 / 左・中央・右 / 下(各 44px の段)
+  IF X% >= 130 AND X% < 230 AND Y% < #PAD_Y + 44 THEN TURN 0, -1 : RETURN
+  IF Y% >= #PAD_Y + 88 THEN
+    IF X% >= 130 AND X% < 230 THEN TURN 0, 1
+    RETURN
+  ENDIF
+  IF X% < 130 THEN
+    TURN -1, 0
+  ELSEIF X% >= 230 THEN
+    TURN 1, 0
+  ELSE
+    TOGGLEPAUSE
+  ENDIF
+END
+
+DEF TOGGLEPAUSE
+  GLOBAL STATE%
+  IF STATE% == #S_PLAY THEN
+    STATE% = #S_PAUSE
+  ELSEIF STATE% == #S_PAUSE THEN
+    STATE% = #S_PLAY
+  ENDIF
+END
+
+DEF KEYACT(K$)
+  GLOBAL STATE%
+  IF K$ == "" THEN RETURN
+  IF STATE% == #S_TITLE OR STATE% == #S_OVER THEN
+    IF K$ == "SPACE" OR K$ == "ENTER" THEN RESETGAME
+    RETURN
+  ENDIF
+  CASE K$
+    WHEN "LEFT", "A" : TURN -1, 0
+    WHEN "RIGHT", "D" : TURN 1, 0
+    WHEN "UP", "W" : TURN 0, -1
+    WHEN "DOWN", "S" : TURN 0, 1
+    WHEN "SPACE", "P" : TOGGLEPAUSE
+  ENDCASE
+END
+
+DEF HANDLEINPUT
+  GLOBAL STATE%, TX0%, TY0%, SWIPING%, FLASH%
+  VAR T%, X%, Y%, DXS%, DYS%
+  KEYACT KEYBOARD()
+  TOUCH 0 OUT T%, X%, Y%
+  IF TOUCHDOWN(0) THEN
+    IF STATE% == #S_TITLE THEN RESETGAME : RETURN
+    IF STATE% == #S_OVER THEN
+      IF FLASH% == 0 THEN RESETGAME   ' 死んだ直後の誤タップを防ぐ
+      RETURN
+    ENDIF
+    IF Y% >= #PAD_Y THEN
+      PADHIT X%, Y%
+      SWIPING% = FALSE
+    ELSEIF STATE% == #S_PAUSE THEN
+      STATE% = #S_PLAY                 ' 一時停止中は盤面タップで再開
+    ELSE
+      TX0% = X% : TY0% = Y% : SWIPING% = TRUE
+    ENDIF
+  ELSEIF T% AND SWIPING% THEN
+    DXS% = X% - TX0% : DYS% = Y% - TY0%
+    IF ABS(DXS%) >= #SWIPE OR ABS(DYS%) >= #SWIPE THEN
+      IF ABS(DXS%) > ABS(DYS%) THEN
+        IF DXS% > 0 THEN TURN 1, 0 ELSE TURN -1, 0
+      ELSE
+        IF DYS% > 0 THEN TURN 0, 1 ELSE TURN 0, -1
+      ENDIF
+      TX0% = X% : TY0% = Y%            ' 指を離さずに次のスワイプへ
+    ENDIF
+  ENDIF
+  IF TOUCHUP(0) THEN SWIPING% = FALSE
+END
+
+' ---------- 描画 ----------
+DEF CELLRECT(GX%, GY%, INSET%, C%)
+  VAR X% = #BX + GX% * #CELL, Y% = #BY + GY% * #CELL
+  GFILL X% + INSET%, Y% + INSET%, X% + #CELL - 1 - INSET%, Y% + #CELL - 1 - INSET%, C%
+END
+
+DEF DRAWBOARD
+  VAR GX%, GY%
+  FOR GY% = 0 TO #ROWS - 1
+    FOR GX% = 0 TO #COLS - 1
+      IF (GX% + GY%) MOD 2 == 0 THEN
+        CELLRECT GX%, GY%, 0, RGB(30, 44, 34)
+      ELSE
+        CELLRECT GX%, GY%, 0, RGB(26, 38, 30)
+      ENDIF
+    NEXT
+  NEXT
+  GBOX #BX, #BY - 1, #BX + #COLS * #CELL - 1, #BY + #ROWS * #CELL, RGB(90, 120, 100)
+END
+
+DEF DRAWSNAKE
+  GLOBAL SX%, SY%, DX%, DY%, STATE%
+  VAR I%, N% = LEN(SX%), G%, CX%, CY%, EX%, EY%
+  FOR I% = N% - 1 TO 1 STEP -1
+    G% = MAX(110, 220 - I% * 3)
+    CELLRECT SX%[I%], SY%[I%], 1, RGB(40, G%, 70)
+  NEXT
+  IF STATE% == #S_OVER THEN
+    CELLRECT SX%[0], SY%[0], 0, RGB(230, 70, 70)
+  ELSE
+    CELLRECT SX%[0], SY%[0], 0, RGB(140, 255, 120)
+  ENDIF
+  ' 目(進行方向の左右)
+  CX% = #BX + SX%[0] * #CELL + 9 : CY% = #BY + SY%[0] * #CELL + 9
+  EX% = CX% + DX% * 4 - DY% * 4 : EY% = CY% + DY% * 4 + DX% * 4
+  GFILL EX%, EY%, EX% + 2, EY% + 2, #BLACK
+  EX% = CX% + DX% * 4 + DY% * 4 : EY% = CY% + DY% * 4 - DX% * 4
+  GFILL EX%, EY%, EX% + 2, EY% + 2, #BLACK
+END
+
+DEF DRAWFOOD
+  GLOBAL FX%, FY%
+  VAR X%, Y%, R%
+  IF FX% < 0 THEN RETURN
+  X% = #BX + FX% * #CELL + 10 : Y% = #BY + FY% * #CELL + 11
+  R% = 7 + (MAINCNT() DIV 250) MOD 2  ' ふわっと点滅
+  FOR I% = 0 TO R%
+    GCIRCLE X%, Y%, I%, RGB(235, 50, 60)
+  NEXT
+  GFILL X% - 1, Y% - R% - 3, X%, Y% - R%, RGB(120, 80, 30)
+  GFILL X% + 1, Y% - R% - 3, X% + 4, Y% - R% - 2, RGB(80, 200, 80)
+END
+
+DEF DRAWHEADER
+  GLOBAL SCORE%, BEST%
+  GFILL 0, 0, 359, #BY - 2, RGB(16, 24, 20)
+  GPRINT 12, 14, "SCORE", RGB(150, 190, 160), 2
+  GPRINT 12, 34, STR$(SCORE%), #WHITE, 2
+  GPRINT 240, 14, "BEST", RGB(150, 190, 160), 2
+  GPRINT 240, 34, STR$(BEST%), #YELLOW, 2
+END
+
+DEF PADBTN(X1%, Y1%, X2%, Y2%, L$)
+  GFILL X1% + 2, Y1% + 2, X2% - 2, Y2% - 2, RGB(36, 52, 42)
+  GBOX X1% + 2, Y1% + 2, X2% - 2, Y2% - 2, RGB(100, 140, 110)
+  GPRINT (X1% + X2% - LEN(L$) * 12) DIV 2, (Y1% + Y2%) DIV 2 - 7, L$, #WHITE, 2
+END
+
+DEF DRAWPAD
+  GLOBAL STATE%
+  PADBTN 130, #PAD_Y, 230, #PAD_Y + 44, "UP"
+  PADBTN 30, #PAD_Y + 44, 130, #PAD_Y + 88, "LEFT"
+  IF STATE% == #S_PAUSE THEN
+    PADBTN 130, #PAD_Y + 44, 230, #PAD_Y + 88, "GO"
+  ELSE
+    PADBTN 130, #PAD_Y + 44, 230, #PAD_Y + 88, "II"
+  ENDIF
+  PADBTN 230, #PAD_Y + 44, 330, #PAD_Y + 88, "RIGHT"
+  PADBTN 130, #PAD_Y + 88, 230, #PAD_Y + 132, "DOWN"
+END
+
+DEF PANEL(Y1%, Y2%, C%)
+  GFILL 30, Y1%, 330, Y2%, RGB(10, 14, 12)
+  GBOX 30, Y1%, 330, Y2%, C%
+END
+
+DEF DRAWALL
+  GLOBAL STATE%, SCORE%, NEWBEST%, FLASH%
+  GCLS RGB(16, 24, 20)
+  DRAWHEADER
+  DRAWBOARD
+  IF STATE% != #S_TITLE THEN
+    DRAWFOOD
+    DRAWSNAKE
+  ENDIF
+  DRAWPAD
+  CASE STATE%
+    WHEN #S_TITLE
+      PANEL 150, 400, RGB(120, 220, 120)
+      CTEXT 180, "SNAKE", RGB(140, 255, 120), 6
+      CTEXT 250, "SWIPE OR USE PAD", #WHITE, 2
+      CTEXT 275, "EAT APPLES, GROW LONG", RGB(180, 180, 180), 1
+      CTEXT 290, "DON'T HIT WALLS OR YOURSELF", RGB(180, 180, 180), 1
+      IF (MAINCNT() DIV 500) MOD 2 == 0 THEN CTEXT 350, "TAP TO START", #YELLOW, 2
+    WHEN #S_PAUSE
+      PANEL 220, 320, RGB(120, 160, 220)
+      CTEXT 245, "PAUSED", #WHITE, 4
+      CTEXT 292, "TAP TO RESUME", RGB(180, 180, 180), 2
+    WHEN #S_OVER
+      PANEL 170, 380, #RED
+      CTEXT 195, "GAME OVER", #RED, 4
+      CTEXT 250, "SCORE " + STR$(SCORE%), #WHITE, 3
+      IF NEWBEST% THEN CTEXT 290, "NEW BEST!", #YELLOW, 2
+      IF FLASH% == 0 AND (MAINCNT() DIV 500) MOD 2 == 0 THEN CTEXT 335, "TAP TO RETRY", #YELLOW, 2
+  ENDCASE
+END
+
+' ---------- ライフサイクル ----------
+DEF ON_APP_PAUSE
+  GLOBAL STATE%
+  IF STATE% == #S_PLAY THEN STATE% = #S_PAUSE
+END
+
+DEF ON_APP_BACK%()
+  GLOBAL STATE%
+  IF STATE% == #S_PLAY THEN
+    STATE% = #S_PAUSE
+    RETURN TRUE                       ' 戻る操作を消費(アプリは終わらない)
+  ENDIF
+  RETURN FALSE                        ' それ以外はアプリ終了
+END
+
+ON PAUSE CALL ON_APP_PAUSE
+ON BACK CALL ON_APP_BACK%
+
+' ---------- メイン ----------
+DEF MAIN
+  GLOBAL STATE%, TICK%, BEST%, FLASH%
+  XSCREEN 360, 640
+  IF PREF("seed", 0) != 0 THEN RANDOMIZE PREF("seed", 0) ELSE RANDOMIZE
+  BEST% = PREF("best", 0)
+  WHILE TRUE
+    HANDLEINPUT
+    IF STATE% == #S_PLAY THEN
+      TICK% += 1
+      IF TICK% >= SPEED%() THEN
+        TICK% = 0
+        MOVESNAKE
+      ENDIF
+    ENDIF
+    IF FLASH% > 0 THEN FLASH% -= 1
+    DRAWALL
+    VSYNC 1
+  WEND
+END
